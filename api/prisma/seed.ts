@@ -42,6 +42,13 @@ const catalog: Record<string, { description: string; books: [string, string, str
   },
 };
 
+const spaces = [
+  { id: 'reading-room-a', name: 'Reading Room A — silent study', capacity: 24 },
+  { id: 'study-room-b', name: 'Study Room B — group work', capacity: 8 },
+  { id: 'media-lab', name: 'Media Lab — audio & video', capacity: 6 },
+  { id: 'quiet-booth', name: 'Quiet Booth — calls & focus', capacity: 1 },
+];
+
 async function main() {
   for (const [name, { description, books }] of Object.entries(catalog)) {
     const genre = await prisma.genre.upsert({
@@ -70,7 +77,17 @@ async function main() {
     },
   });
 
-  console.log(`Seeded ${await prisma.genre.count()} genres and ${await prisma.book.count()} books.`);
+  for (const space of spaces) {
+    await prisma.space.upsert({
+      where: { id: space.id },
+      update: {},
+      create: space,
+    });
+  }
+
+  console.log(
+    `Seeded ${await prisma.genre.count()} genres, ${await prisma.book.count()} books and ${await prisma.space.count()} spaces.`,
+  );
 }
 
 main()
