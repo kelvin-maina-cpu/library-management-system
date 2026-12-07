@@ -56,7 +56,8 @@ Make sure `.env` is in `.gitignore` so only `.env.example` is committed. Also, i
 
 ## Deployment
 
-Deployment configuration and provider-specific setup for Vercel (frontend) and
-Render (API) are documented in [DEPLOYMENT.md](./DEPLOYMENT.md). The repository
-includes a Render Blueprint and Vercel SPA rewrites, but these files do not
-deploy the application or verify production connectivity.
+Deployment configuration and provider-specific setup are documented in
+[DEPLOYMENT.md](./DEPLOYMENT.md). The root `vercel.json` configures a Vercel
+multi-service deployment for the NestJS API and Vite client; `render.yaml`
+remains an alternative API deployment. These files do not deploy the
+application or verify production connectivity.

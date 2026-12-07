@@ -1,6 +1,8 @@
-const API_URL = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+const API_ORIGIN = (
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? 'http://localhost:3000' : '')
 ).replace(/\/+$/, '');
+const API_URL = `${API_ORIGIN}/api`;
 
 const TOKEN_KEY = 'northstar-token';
 const USER_KEY = 'northstar-user';
