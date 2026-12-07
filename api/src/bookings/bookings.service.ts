@@ -28,24 +28,31 @@ export class BookingsService {
     const space = await this.prisma.space.findUnique({ where: { id: dto.spaceId } });
     if (!space) throw new NotFoundException(`Space ${dto.spaceId} not found`);
 
-    // Two windows overlap when each one starts before the other ends.
-    const clash = await this.prisma.booking.findFirst({
-      where: {
-        spaceId: dto.spaceId,
-        status: { not: BookingStatus.CANCELLED },
-        startsAt: { lt: endsAt },
-        endsAt: { gt: startsAt },
-      },
-    });
-    if (clash) {
-      throw new ConflictException(
-        'That space is already booked for the requested time',
-      );
-    }
+    return this.prisma.$transaction(async (transaction) => {
+      // Serialize availability checks for a space so concurrent requests cannot overlap.
+      await transaction.$queryRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended(${dto.spaceId}, 0))::text AS lock
+      `;
 
-    return this.prisma.booking.create({
-      data: { userId, spaceId: dto.spaceId, startsAt, endsAt },
-      include: this.include,
+      // Two windows overlap when each one starts before the other ends.
+      const clash = await transaction.booking.findFirst({
+        where: {
+          spaceId: dto.spaceId,
+          status: { not: BookingStatus.CANCELLED },
+          startsAt: { lt: endsAt },
+          endsAt: { gt: startsAt },
+        },
+      });
+      if (clash) {
+        throw new ConflictException(
+          'That space is already booked for the requested time',
+        );
+      }
+
+      return transaction.booking.create({
+        data: { userId, spaceId: dto.spaceId, startsAt, endsAt },
+        include: this.include,
+      });
     });
   }
 

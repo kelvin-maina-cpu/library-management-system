@@ -9,6 +9,7 @@ import { UpdateBookDto } from './dto/update-book.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { ParseOptionalIntPipe } from '../common/pipes/parse-optional-int.pipe';
 
 @Controller('books')
 export class BooksController {
@@ -16,12 +17,19 @@ export class BooksController {
 
   @Get()
   findAll(
-    @Query('genreId', new ParseIntPipe({ optional: true })) genreId?: number,
+    @Query('genreId', new ParseOptionalIntPipe()) genreId?: number | string,
     @Query('search') search?: string,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page?: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit?: number,
+    @Query('page', new DefaultValuePipe('1'), new ParseOptionalIntPipe())
+    page?: number | string,
+    @Query('limit', new DefaultValuePipe('10'), new ParseOptionalIntPipe())
+    limit?: number | string,
   ) {
-    return this.books.findAll({ genreId, search, page, limit });
+    return this.books.findAll({
+      genreId: typeof genreId === 'number' ? genreId : undefined,
+      search,
+      page: typeof page === 'number' ? page : undefined,
+      limit: typeof limit === 'number' ? limit : undefined,
+    });
   }
 
   @Get(':id')

@@ -5,6 +5,7 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
 enum Role {
@@ -13,9 +14,10 @@ enum Role {
 }
 
 enum BorrowStatus {
-  PENDING
+  REQUESTED
   APPROVED
   REJECTED
+  BORROWED
   RETURNED
 }
 
@@ -35,6 +37,7 @@ model User {
   reviews        Review[]
   borrowRequests BorrowRequest[]
   bookings       Booking[]
+  readingList    ReadingList?
 }
 
 model Genre {
@@ -45,17 +48,20 @@ model Genre {
 }
 
 model Book {
-  id            Int      @id @default(autoincrement())
-  title         String
-  author        String
-  isbn          String   @unique
-  publishedYear Int?
-  totalCopies   Int      @default(1)
-  genreId       Int
-  genre         Genre    @relation(fields: [genreId], references: [id])
-  reviews       Review[]
-  borrowRequests BorrowRequest[]
-  createdAt     DateTime @default(now())
+  id               Int               @id @default(autoincrement())
+  title            String
+  author           String
+  isbn             String            @unique
+  description      String?
+  publishedYear    Int?
+  totalCopies      Int               @default(1)
+  availableCopies  Int               @default(1)
+  genreId          Int
+  genre            Genre             @relation(fields: [genreId], references: [id])
+  reviews          Review[]
+  readingListItems ReadingListItem[]
+  borrowRequests   BorrowRequest[]
+  createdAt        DateTime          @default(now())
 
   @@index([genreId])
 }
@@ -69,15 +75,38 @@ model Review {
   book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([bookId, userId])
+  @@index([bookId, createdAt])
+}
+
+model ReadingList {
+  id        Int               @id @default(autoincrement())
+  userId    Int               @unique
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     ReadingListItem[]
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+}
+
+model ReadingListItem {
+  id            Int         @id @default(autoincrement())
+  readingListId Int
+  bookId        Int
+  readingList   ReadingList @relation(fields: [readingListId], references: [id], onDelete: Cascade)
+  book          Book        @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  createdAt     DateTime    @default(now())
+
+  @@unique([readingListId, bookId])
+  @@index([bookId])
 }
 
 model BorrowRequest {
   id         Int          @id @default(autoincrement())
   userId     Int
   bookId     Int
-  status     BorrowStatus @default(PENDING)
+  status     BorrowStatus @default(REQUESTED)
   dueDate    DateTime
   returnedAt DateTime?
   fineAmount Float        @default(0)
@@ -96,6 +125,7 @@ model Space {
   name        String    @unique
   capacity    Int       @default(1)
   description String?
+  isActive    Boolean   @default(true)
   bookings    Booking[]
   createdAt   DateTime  @default(now())
 }

@@ -12,7 +12,13 @@ import { UpdateBorrowRequestStatusDto } from './dto/update-borrow-request-status
 
 const DEFAULT_LOAN_DAYS = 14;
 const DEFAULT_RATE_PER_DAY = 5;
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const DEFAULT_MAX_ACTIVE_BORROWS = 5;
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+const ACTIVE_STATUSES = [
+  BorrowStatus.REQUESTED,
+  BorrowStatus.APPROVED,
+  BorrowStatus.BORROWED,
+];
 
 @Injectable()
 export class BorrowRequestsService {
@@ -24,29 +30,44 @@ export class BorrowRequestsService {
   } satisfies Prisma.BorrowRequestInclude;
 
   async create(userId: number, dto: CreateBorrowRequestDto) {
-    const book = await this.prisma.book.findUnique({ where: { id: dto.bookId } });
-    if (!book) throw new NotFoundException(`Book ${dto.bookId} not found`);
+    try {
+      return await this.prisma.$transaction(
+        async (transaction) => {
+          const book = await transaction.book.findUnique({ where: { id: dto.bookId } });
+          if (!book) throw new NotFoundException(`Book ${dto.bookId} not found`);
+          if (book.availableCopies < 1) {
+            throw new ConflictException('This book is currently unavailable');
+          }
 
-    const open = await this.prisma.borrowRequest.findFirst({
-      where: {
-        userId,
-        bookId: dto.bookId,
-        status: { in: [BorrowStatus.PENDING, BorrowStatus.APPROVED] },
-      },
-    });
-    if (open) throw new ConflictException('You already have an open request for this book');
+          const [open, activeCount] = await Promise.all([
+            transaction.borrowRequest.findFirst({
+              where: { userId, bookId: dto.bookId, status: { in: ACTIVE_STATUSES } },
+            }),
+            transaction.borrowRequest.count({
+              where: { userId, status: { in: ACTIVE_STATUSES } },
+            }),
+          ]);
+          if (open) {
+            throw new ConflictException('You already have an active request for this book');
+          }
+          if (activeCount >= this.maxActiveBorrows()) {
+            throw new ConflictException('You have reached the active borrowing limit');
+          }
 
-    const dueDate = dto.dueDate
-      ? new Date(dto.dueDate)
-      : new Date(Date.now() + DEFAULT_LOAN_DAYS * MS_PER_DAY);
-    if (Number.isNaN(dueDate.getTime())) {
-      throw new BadRequestException('dueDate is not a valid date');
+          return transaction.borrowRequest.create({
+            data: {
+              userId,
+              bookId: dto.bookId,
+              dueDate: this.dueDateFrom(new Date()),
+            },
+            include: this.include,
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      this.handleTransactionError(error);
     }
-
-    return this.prisma.borrowRequest.create({
-      data: { userId, bookId: dto.bookId, dueDate },
-      include: this.include,
-    });
   }
 
   findAll(params: { status?: string; userId?: number }) {
@@ -86,24 +107,128 @@ export class BorrowRequestsService {
   }
 
   async updateStatus(id: number, dto: UpdateBorrowRequestStatusDto) {
-    const request = await this.findOne(id);
+    try {
+      return await this.prisma.$transaction(
+        async (transaction) => {
+          const request = await transaction.borrowRequest.findUnique({ where: { id } });
+          if (!request) throw new NotFoundException(`Borrow request ${id} not found`);
 
-    const data: Prisma.BorrowRequestUpdateInput = { status: dto.status };
+          const allowed: Record<BorrowStatus, BorrowStatus[]> = {
+            [BorrowStatus.REQUESTED]: [BorrowStatus.APPROVED, BorrowStatus.REJECTED],
+            [BorrowStatus.APPROVED]: [BorrowStatus.BORROWED, BorrowStatus.REJECTED],
+            [BorrowStatus.REJECTED]: [],
+            [BorrowStatus.BORROWED]: [BorrowStatus.RETURNED],
+            [BorrowStatus.RETURNED]: [],
+          };
+          if (!allowed[request.status].includes(dto.status)) {
+            throw new BadRequestException(
+              `Cannot change a ${request.status} request to ${dto.status}`,
+            );
+          }
 
-    if (dto.status === BorrowStatus.RETURNED) {
-      // Charge the fine once, against the first recorded return date.
-      const returnedAt = request.returnedAt ?? new Date();
-      data.returnedAt = returnedAt;
-      if (!request.returnedAt) {
-        data.fineAmount = calculateFine(request.dueDate, returnedAt, this.ratePerDay());
-      }
+          const data: Prisma.BorrowRequestUpdateInput = { status: dto.status };
+          if (dto.status === BorrowStatus.APPROVED) {
+            const inventory = await transaction.book.updateMany({
+              where: { id: request.bookId, availableCopies: { gt: 0 } },
+              data: { availableCopies: { decrement: 1 } },
+            });
+            if (inventory.count !== 1) {
+              throw new ConflictException('This book is no longer available');
+            }
+          }
+
+          if (
+            dto.status === BorrowStatus.REJECTED &&
+            request.status === BorrowStatus.APPROVED
+          ) {
+            await transaction.book.update({
+              where: { id: request.bookId },
+              data: { availableCopies: { increment: 1 } },
+            });
+          }
+
+          if (dto.status === BorrowStatus.BORROWED) {
+            data.dueDate = this.dueDateFrom(new Date());
+          }
+
+          if (dto.status === BorrowStatus.RETURNED) {
+            const returnedAt = new Date();
+            data.returnedAt = returnedAt;
+            data.fineAmount = calculateFine(
+              request.dueDate,
+              returnedAt,
+              this.ratePerDay(),
+            );
+            await transaction.book.update({
+              where: { id: request.bookId },
+              data: { availableCopies: { increment: 1 } },
+            });
+          }
+
+          const updated = await transaction.borrowRequest.updateMany({
+            where: { id, status: request.status },
+            data,
+          });
+          if (updated.count !== 1) {
+            throw new ConflictException('Borrow request status changed; reload and try again');
+          }
+
+          return transaction.borrowRequest.findUnique({
+            where: { id },
+            include: this.include,
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      this.handleTransactionError(error);
     }
+  }
 
-    return this.prisma.borrowRequest.update({ where: { id }, data, include: this.include });
+  private dueDateFrom(start: Date): Date {
+    return new Date(start.getTime() + this.loanPeriodDays() * DAY_IN_MS);
+  }
+
+  private loanPeriodDays(): number {
+    return this.positiveIntegerConfig('LOAN_PERIOD_DAYS', DEFAULT_LOAN_DAYS);
+  }
+
+  private maxActiveBorrows(): number {
+    return this.positiveIntegerConfig(
+      'MAX_ACTIVE_BORROWS',
+      DEFAULT_MAX_ACTIVE_BORROWS,
+    );
+  }
+
+  private positiveIntegerConfig(name: string, defaultValue: number): number {
+    const raw = process.env[name];
+    if (raw === undefined) return defaultValue;
+
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value < 1) {
+      throw new Error(`${name} must be a positive integer`);
+    }
+    return value;
   }
 
   private ratePerDay(): number {
-    const rate = Number(process.env.FINE_RATE_PER_DAY ?? DEFAULT_RATE_PER_DAY);
-    return Number.isFinite(rate) && rate >= 0 ? rate : DEFAULT_RATE_PER_DAY;
+    const raw = process.env.FINE_RATE_PER_DAY;
+    if (raw === undefined) return DEFAULT_RATE_PER_DAY;
+
+    const rate = Number(raw);
+    if (!Number.isFinite(rate) || rate < 0) {
+      throw new Error('FINE_RATE_PER_DAY must be a non-negative number');
+    }
+    return rate;
+  }
+
+  private handleTransactionError(error: unknown): never {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2034'
+    ) {
+      throw new ConflictException('A concurrent borrowing update occurred; retry the request');
+    }
+    throw error;
   }
 }

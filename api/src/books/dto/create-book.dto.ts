@@ -14,12 +14,21 @@ export class CreateBookDto {
   isbn: string;
 
   @IsInt()
-  @Min(0)
+  @Min(1)
   totalCopies: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  availableCopies?: number;
 
   @IsInt()
   @Min(1)
   genreId: number;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
 
   @IsOptional()
   @IsInt()

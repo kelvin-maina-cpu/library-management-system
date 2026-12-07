@@ -7,10 +7,14 @@ import { GenresModule } from './genres/genres.module';
 import { BooksModule } from './books/books.module';
 import { BorrowRequestsModule } from './borrow-requests/borrow-requests.module';
 import { BookingsModule } from './bookings/bookings.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: ['.env.local', '.env'],
+    }),
     PrismaModule,
     AuthModule,
     UsersModule,
@@ -18,6 +22,7 @@ import { BookingsModule } from './bookings/bookings.module';
     BooksModule,
     BorrowRequestsModule,
     BookingsModule,
+    HealthModule,
   ],
 })
 export class AppModule {}

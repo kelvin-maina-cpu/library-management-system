@@ -17,6 +17,7 @@ import { UpdateBorrowRequestStatusDto } from './dto/update-borrow-request-status
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { ParseOptionalIntPipe } from '../common/pipes/parse-optional-int.pipe';
 
 type AuthedRequest = { user: { userId: number; email: string; role: string } };
 
@@ -41,9 +42,12 @@ export class BorrowRequestsController {
   @Get()
   findAll(
     @Query('status') status?: string,
-    @Query('userId', new ParseIntPipe({ optional: true })) userId?: number,
+    @Query('userId', new ParseOptionalIntPipe()) userId?: number | string,
   ) {
-    return this.borrowRequests.findAll({ status, userId });
+    return this.borrowRequests.findAll({
+      status,
+      userId: typeof userId === 'number' ? userId : undefined,
+    });
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

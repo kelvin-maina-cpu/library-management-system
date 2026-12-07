@@ -1,10 +1,17 @@
 ## Setup
 
+Run the Neon CLI setup from `api/` so it writes `.env.local` beside the Prisma
+schema. The API loads that file locally, and `.gitignore` keeps it out of Git.
+Then run:
+
+```powershell
 cd api
-cp .env.example .env # then fill in your real DATABASE_URL
 npm install
-npx prisma migrate dev --name init
-npx prisma db seed
+npm run prisma:local -- migrate deploy
+# Add private librarian and patron seed credentials to .env.local before seeding.
+npm run prisma:seed:local
+npm run start:dev
+```
 
 ## Schema Decisions
 
@@ -40,9 +47,16 @@ schema enforces consistency and the generated types catch mistakes at compile ti
 ## Commands to run
 
 ```bash
-npx prisma migrate dev --name init   # creates and applies the migration to your hosted Postgres
-npx prisma db seed                   # inserts 4 genres + 16 books
-npx prisma studio                    # optional: verify the data
+npm run prisma:local -- migrate deploy   # apply committed migrations
+npm run prisma:seed:local                # insert genres, books, spaces, and accounts
+npm run prisma:local -- studio            # optional: inspect the data
 ```
 
 Make sure `.env` is in `.gitignore` so only `.env.example` is committed. Also, if your PrismaService needs to be injectable elsewhere, create a PrismaModule that provides and exports it.
+
+## Deployment
+
+Deployment configuration and provider-specific setup for Vercel (frontend) and
+Render (API) are documented in [DEPLOYMENT.md](./DEPLOYMENT.md). The repository
+includes a Render Blueprint and Vercel SPA rewrites, but these files do not
+deploy the application or verify production connectivity.

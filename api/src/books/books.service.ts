@@ -9,8 +9,16 @@ export class BooksService {
   constructor(private prisma: PrismaService) {}
 
   async create(dto: CreateBookDto) {
+    const availableCopies = dto.availableCopies ?? dto.totalCopies;
+    if (availableCopies > dto.totalCopies) {
+      throw new BadRequestException('availableCopies cannot exceed totalCopies');
+    }
+
     try {
-      return await this.prisma.book.create({ data: dto, include: { genre: true } });
+      return await this.prisma.book.create({
+        data: { ...dto, availableCopies },
+        include: { genre: true },
+      });
     } catch (e) {
       this.handleError(e);
     }
@@ -50,9 +58,26 @@ export class BooksService {
   }
 
   async update(id: number, dto: UpdateBookDto) {
-    await this.findOne(id);
+    const existing = await this.findOne(id);
+    const checkedOutCopies = existing.totalCopies - existing.availableCopies;
+    const totalCopies = dto.totalCopies ?? existing.totalCopies;
+    const availableCopies =
+      dto.availableCopies ??
+      (dto.totalCopies === undefined ? existing.availableCopies : totalCopies - checkedOutCopies);
+
+    if (totalCopies < checkedOutCopies) {
+      throw new BadRequestException('totalCopies cannot be less than copies currently on loan');
+    }
+    if (availableCopies < 0 || availableCopies > totalCopies) {
+      throw new BadRequestException('availableCopies must be between 0 and totalCopies');
+    }
+
     try {
-      return await this.prisma.book.update({ where: { id }, data: dto, include: { genre: true } });
+      return await this.prisma.book.update({
+        where: { id },
+        data: { ...dto, availableCopies },
+        include: { genre: true },
+      });
     } catch (e) {
       this.handleError(e);
     }
